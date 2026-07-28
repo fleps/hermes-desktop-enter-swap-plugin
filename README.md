@@ -30,7 +30,10 @@ The app watches that directory and loads the file within a few seconds. If nothi
 Renderer-only: no gateway restart, no `config.yaml` change, no Python backend.
 
 > [!Important]
-> If your Desktop points at a **remote authenticated gateway**, disk plugins don't load from the normal path at all. `/api/status` omits `hermes_home` on an authenticated bind, and the renderer interpolates it unchecked, so the app scans the literal `undefined/desktop-plugins`. If that's your case, you need to find the literal `undefined/desktop-plugins` folder - in Windows is inside the app core folder - and install the plugin there - it will work normally. That's a Desktop App core bug, not this plugin's.
+> - If your Desktop points at a **remote authenticated gateway**, disk plugins don't load from the normal path at all. `/api/status` omits `hermes_home` on an authenticated bind, and the renderer interpolates it unchecked, so the app scans the literal `undefined/desktop-plugins` (created when you trigger the "open plugin folder" from the pp).
+> - If that's your case, you need to find the literal `undefined/desktop-plugins` folder - in Windows is inside the app core folder - and install the plugin there.
+> - **It will work normally but you will need to re-install each time you update the app**. 
+> - That's a Desktop App core bug, not this plugin's.
 
 ## Turning it off
 
