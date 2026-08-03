@@ -15,25 +15,13 @@ It also offers:
 
 ## Install
 
-Drop the `enter-swap/` folder into your Hermes home:
-
-| | Path |
-| --- | --- |
-| macOS / Linux | `~/.hermes/desktop-plugins/enter-swap/plugin.js` |
-| Windows | `%USERPROFILE%\.hermes\desktop-plugins\enter-swap\plugin.js` |
-| Named profile | `~/.hermes/profiles/<name>/desktop-plugins/enter-swap/plugin.js` |
+Drop the `enter-swap/` folder into your Hermes `desktop-plugins` folder. The location varies from system, simplest way to locate is going into the app settings > Plugins and click on the open folder button.
 
 The folder name must stay `enter-swap` - it has to match the plugin id.
 
-The app watches that directory and loads the file within a few seconds. If nothing happens, open the palette (`Cmd/Ctrl+K`) and run **Reload desktop plugins**. Then check **Settings → Plugins** shows "Enter / Shift+Enter swap".
+The app watches that directory and loads the file within a few seconds. If nothing happens, open the palette and run **Reload desktop plugins**. Then check **Settings → Plugins** shows "Enter / Shift+Enter swap".
 
 Renderer-only: no gateway restart, no `config.yaml` change, no Python backend.
-
-> [!Important]
-> - If your Desktop points at a **remote authenticated gateway**, disk plugins don't load from the normal path at all. `/api/status` omits `hermes_home` on an authenticated bind, and the renderer interpolates it unchecked, so the app scans the literal `undefined/desktop-plugins` (created when you trigger the "open plugin folder" from the pp).
-> - If that's your case, you need to find the literal `undefined/desktop-plugins` folder - in Windows is inside the app core folder - and install the plugin there.
-> - **It will work normally but you will need to re-install each time you update the app**. 
-> - That's a Desktop App core bug, not this plugin's.
 
 ## Turning it off
 
