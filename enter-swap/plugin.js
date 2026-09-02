@@ -15,15 +15,22 @@
 // plugin does run in the renderer realm with full DOM access, so this plugin
 // intercepts keydown in the CAPTURE phase before React sees it:
 //
-//   plain Enter  → swallow + document.execCommand('insertLineBreak')
+//   plain Enter  → swallow + insert a line break
 //   Shift+Enter  → swallow + re-dispatch a synthetic plain Enter, so the app's
 //                  own send path runs untouched (queueing, steering, and
 //                  drain-queued behaviour all preserved)
 //
-// It leans on two internal DOM contracts (the `composer-rich-input` and
-// `composer-completion-drawer` slot names). If a future release renames them,
-// the plugin degrades to doing nothing and you get stock Enter=send back — it
-// will never leave the composer broken.
+// Two composers are handled. The core chat composer is a contentEditable, where
+// the line break goes through document.execCommand('insertLineBreak') so the
+// app's draft sync and undo history stay correct. The Bot group-chat composer
+// (hermes-bots' GroupMentionInput) is a plain <textarea>, where the break is
+// spliced in at the selection through React's native value setter plus an
+// `input` event, so the controlled component stays in sync.
+//
+// It leans on internal DOM contracts (the `composer-rich-input` and
+// `composer-completion-drawer` slot names, and the Bot textareas' aria-labels).
+// If a future release renames them, the plugin degrades to doing nothing and
+// you get stock Enter=send back — it will never leave the composer broken.
 
 import { host, PALETTE_AREA } from '@hermes/plugin-sdk';
 
@@ -36,6 +43,15 @@ const EDITOR_SLOT = 'composer-rich-input';
 const EDITOR_SELECTOR = `[data-slot="${EDITOR_SLOT}"]`;
 const COMPOSER_FALLBACK = '[data-slot^="composer"] [contenteditable="true"]';
 const DRAWER_SLOT = 'composer-completion-drawer';
+
+// Bot group-chat composers (apps/desktop/src/plugins/hermes-bots/group-chat-parts.tsx).
+// They render the SDK Textarea, so the only distinguishing marks are the slot
+// name plus the aria-label — which is an English-locale string, not a contract.
+const BOT_TEXTAREA = 'textarea.desktop-input-chrome[data-slot="textarea"]';
+const BOT_MAIN_TEXTAREA = `${BOT_TEXTAREA}[aria-label^="Message "]`;
+const BOT_REPLY_TEXTAREA = `${BOT_TEXTAREA}[aria-label="Reply in thread"]`;
+const BOT_TEXTAREA_SELECTOR = [BOT_MAIN_TEXTAREA, BOT_REPLY_TEXTAREA].join(', ');
+
 const STORAGE_KEY = 'enabled';
 
 function decide(s) {
@@ -47,8 +63,44 @@ function decide(s) {
   return s.shift ? 'send' : 'newline';
 }
 
+// The mention popover has no slot name, so it is found structurally: a
+// positioned overlay with rendered children next to the focused textarea.
+function botMentionOpen(textarea) {
+  const wrap = textarea.parentElement;
+
+  if (!wrap) return false;
+
+  return [...wrap.children].some(
+    el =>
+      el !== textarea &&
+      el.classList.contains('absolute') &&
+      el.childElementCount > 0 &&
+      el.getClientRects().length > 0,
+  );
+}
+
+function insertNewlineInTextarea(textarea) {
+  const start = textarea.selectionStart ?? textarea.value.length;
+  const end = textarea.selectionEnd ?? start;
+  const next = `${textarea.value.slice(0, start)}\n${textarea.value.slice(end)}`;
+  // React tracks the last value it wrote on the node itself; assigning through
+  // the prototype setter is what makes it see the change and fire onChange.
+  const setValue = Object.getOwnPropertyDescriptor(
+    window.HTMLTextAreaElement.prototype,
+    'value',
+  )?.set;
+
+  if (setValue) setValue.call(textarea, next);
+  else textarea.value = next;
+
+  textarea.selectionStart = start + 1;
+  textarea.selectionEnd = start + 1;
+  textarea.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
 function probe() {
   return {
+    botTextarea: document.querySelectorAll(BOT_TEXTAREA_SELECTOR).length,
     completionDrawer: document.querySelectorAll(`[data-slot="${DRAWER_SLOT}"]`).length,
     composerSlots: [...document.querySelectorAll('[data-slot^="composer"]')]
       .map(el => el.dataset.slot)
@@ -69,13 +121,19 @@ export default {
     const editorOf = target => {
       if (!target || typeof target.closest !== 'function') return null;
 
+      const botTextarea = target.closest(BOT_TEXTAREA_SELECTOR);
+
+      if (botTextarea) return { el: botTextarea, textarea: true };
+
       const bySlot = target.closest(EDITOR_SELECTOR);
 
-      if (bySlot) return bySlot;
+      if (bySlot) return { el: bySlot, textarea: false };
 
       const editable = target.closest('[contenteditable="true"]');
 
-      return editable && editable.closest('[data-slot^="composer"]') ? editable : null;
+      return editable && editable.closest('[data-slot^="composer"]')
+        ? { el: editable, textarea: false }
+        : null;
     };
 
     const onKeyDown = event => {
@@ -88,7 +146,9 @@ export default {
       const action = decide({
         active,
         alt: event.altKey,
-        completionOpen: Boolean(document.querySelector(`[data-slot="${DRAWER_SLOT}"]`)),
+        completionOpen: editor.textarea
+          ? botMentionOpen(editor.el)
+          : Boolean(document.querySelector(`[data-slot="${DRAWER_SLOT}"]`)),
         composing: Boolean(event.isComposing || event.nativeEvent?.isComposing),
         ctrl: event.ctrlKey,
         key: event.key,
@@ -103,7 +163,8 @@ export default {
       event.stopPropagation();
 
       if (action === 'newline') {
-        document.execCommand('insertLineBreak');
+        if (editor.textarea) insertNewlineInTextarea(editor.el);
+        else document.execCommand('insertLineBreak');
 
         return;
       }
@@ -111,7 +172,7 @@ export default {
       replaying = true;
 
       try {
-        editor.dispatchEvent(
+        editor.el.dispatchEvent(
           new KeyboardEvent('keydown', {
             bubbles: true,
             cancelable: true,
@@ -133,7 +194,7 @@ export default {
 
       console.info('[enter-swap] probe', seen);
 
-      if (!seen.slotEditor && !seen.editableInComposer) {
+      if (!seen.slotEditor && !seen.editableInComposer && !seen.botTextarea) {
         host.notify({
           kind: 'warning',
           message:
@@ -155,7 +216,7 @@ export default {
           console.info('[enter-swap] probe', seen);
           host.notify({
             kind: 'info',
-            message: `enter-swap: slot editor ${seen.slotEditor}, composer editables ${seen.editableInComposer}, slots [${seen.composerSlots.join(', ')}]`,
+            message: `enter-swap: slot editor ${seen.slotEditor}, composer editables ${seen.editableInComposer}, bot textareas ${seen.botTextarea}, slots [${seen.composerSlots.join(', ')}]`,
           });
         },
       },
@@ -181,6 +242,12 @@ export default {
       },
     });
 
-    return () => document.removeEventListener('keydown', onKeyDown, true);
+    const dispose = () => document.removeEventListener('keydown', onKeyDown, true);
+
+    // The loader does not capture register()'s return value, so cleanup on
+    // disable / hot reload has to be registered through the context.
+    if (typeof ctx.onDispose === 'function') ctx.onDispose(dispose);
+
+    return dispose;
   },
 };

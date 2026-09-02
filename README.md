@@ -9,6 +9,8 @@ A Hermes Desktop plugin that swaps the composer's two Enter keys.
 
 Everything else keeps working: `Cmd/Ctrl+Enter` still queues a follow-up mid-turn, Enter inside the `@` / `/` completion drawer still picks the highlighted item, and IME composition is untouched.
 
+It covers the main chat composer, a bot's one-on-one chat, and the Bot group-chat room (both the room composer and reply-in-thread).
+
 It also offers:
  - Command to Diagnose if not working
  - Command to Toggle it ON/OFF on the fly (app restart persistent)
@@ -40,11 +42,12 @@ There's no supported API for the swap. `COMPOSER_AREAS` - the composer's plugin 
 What the plugin does instead: a capture-phase `keydown` listener on the composer editor, ahead of React.
 
 - plain `Enter` → swallow the event, `document.execCommand('insertLineBreak')`. Real `beforeinput`/`input` events, so the app's draft sync and undo history stay correct - manual DOM surgery would break both.
+- The Bot group-chat composer is a `<textarea>`, not a contentEditable, so `execCommand` doesn't apply there: the newline is spliced in at the selection through React's native value setter plus an `input` event, which keeps the controlled component in sync.
 - `Shift+Enter` → swallow it, re-dispatch a synthetic plain `Enter` behind a re-entrancy flag, so core's own submit path runs untouched. That matters: `enter` is bound to both `composer.send` and `composer.steer`, and which fires depends on your settings. Reimplementing submit would silently discard that.
 
 **Survives an app update:** It lives in `$HERMES_HOME`, outside the app bundle, and your enable/disable choice is remembered.
 
-**What can break at any moment:** the behavior. It depends on two internal DOM contracts - the `composer-rich-input` and `composer-completion-drawer` slot names - and on plain-Enter-keydown remaining the send trigger. If a release changes those, the swap stops and you get stock Enter=send back. It never leaves the composer broken: there's a structural selector fallback, and if nothing matches it warns once and does nothing.
+**What can break at any moment:** the behavior. It depends on internal DOM contracts - the `composer-rich-input` and `composer-completion-drawer` slot names, and, for the Bot group chat, the composer textareas' English `aria-label`s (`Message <group>` / `Reply in thread`) - and on plain-Enter-keydown remaining the send trigger. If a release changes those, the swap stops and you get stock Enter=send back. It never leaves the composer broken: there's a structural selector fallback, and if nothing matches it warns once and does nothing.
 
 Verified against **v0.19.0 (2026.7.20)** on Windows.
 
